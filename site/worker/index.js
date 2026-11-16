@@ -4,8 +4,8 @@ const AIRPORTS = new Map(CATALOG_DATA.airports.map((item) => [item.code, item]))
 const WEATHER_AIRPORTS = new Map(Object.entries(CATALOG_DATA.weather_airports));
 for (const airport of CATALOG_DATA.airports) WEATHER_AIRPORTS.set(airport.code, airport);
 const CARRIERS = new Map(CATALOG_DATA.carriers.map((item) => [item.code, item]));
-const INTERNATIONAL_ROUTES = new Set((CATALOG_DATA.international_routes ?? []).map((item) =>
-  `${item.origin}|${item.destination}|${item.airline}`));
+const INTERNATIONAL_ROUTES = new Map((CATALOG_DATA.international_routes ?? []).map((item) =>
+  [`${item.origin}|${item.destination}|${item.airline}`, item.model === 'INTL2' ? 'INTL2' : 'INTL']));
 const PUBLIC_CATALOG = { ...CATALOG_DATA };
 delete PUBLIC_CATALOG.weather_airports;
 PUBLIC_CATALOG.international_airports = PUBLIC_CATALOG.international_airports.map((airport) => {
@@ -20,6 +20,7 @@ const validCode = (value, length) => typeof value === 'string'
   && new RegExp(`^[A-Z0-9]{${length}}$`).test(value);
 
 function modelFromEnvironment(env, market) {
+  const international = market === 'INTL' || market === 'INTL2';
   const count = Number(env[`MODEL_${market}_COUNT`]);
   if (!Number.isInteger(count) || count < 1 || count > 50) throw new Error('model not configured');
   const parts = [];
@@ -29,7 +30,7 @@ function modelFromEnvironment(env, market) {
     parts.push(part);
   }
   const model = JSON.parse(parts.join(''));
-  if (![1, 2].includes(model.schema_version) || model.market !== market || model.delay_threshold_minutes !== 15
+  if (![1, 2].includes(model.schema_version) || model.market !== (international ? 'INTL' : market) || model.delay_threshold_minutes !== 15
       || model.weather_data_kind !== 'forecast_fixed_lead_assumed_availability' || model.positive_class !== 1
       || typeof model.model_id !== 'string' || !model.model_id || typeof model.version !== 'string' || !model.version
       || !Number.isFinite(model.decision_threshold) || model.decision_threshold <= 0 || model.decision_threshold >= 1) throw new Error('invalid model');
@@ -60,10 +61,10 @@ function modelFromEnvironment(env, market) {
     featureNames = predictor.feature_names;
   }
   const names = new Set(featureNames);
-  if (market === 'INTL' && (!Array.isArray(model.weather_sides)
+  if (international && (!Array.isArray(model.weather_sides)
       || model.weather_sides.length !== 1 || model.weather_sides[0] !== 'origin'
       || model.label_definition !== 'gate_departure_at_least_15_minutes')) throw new Error('invalid international model');
-  for (const side of market === 'INTL' ? ['origin'] : ['origin', 'destination']) {
+  for (const side of international ? ['origin'] : ['origin', 'destination']) {
     for (const field of ['temperature_c', 'precipitation_mm', 'snowfall_cm', 'wind_speed_kmh']) {
       if (!names.has(`${side}_${field}`)) throw new Error('incomplete weather model');
     }
@@ -75,11 +76,11 @@ function modelFromEnvironment(env, market) {
       throw new Error('invalid calibration');
     }
   }
-  if (market === 'INTL') {
+  if (international) {
     if (!model.destination_region || typeof model.destination_region !== 'object'
         || !model.regional_calibration || typeof model.regional_calibration !== 'object') throw new Error('invalid regional calibration');
     for (const [region, c] of Object.entries(model.regional_calibration)) {
-      if (!['JP', 'CN', 'US', 'EU'].includes(region) || !c || c.method !== 'sigmoid'
+      if (!['JP', 'CN', 'US', 'EU', 'AS'].includes(region) || !c || c.method !== 'sigmoid'
           || !Number.isFinite(c.coefficient) || !Number.isFinite(c.intercept)) throw new Error('invalid regional calibration');
     }
   }
@@ -276,10 +277,12 @@ export default {
     if (url.pathname === '/api/v1/flight-delay/model' && request.method === 'GET') {
       try {
         const kr = modelFromEnvironment(env, 'KR'), us = modelFromEnvironment(env, 'US');
-        let internationalReady = false;
+        let internationalReady = false, internationalExtraReady = false;
         try { modelFromEnvironment(env, 'INTL'); internationalReady = true; } catch { /* Other markets remain available. */ }
+        try { modelFromEnvironment(env, 'INTL2'); internationalExtraReady = true; } catch { /* The other models remain available. */ }
         return Response.json({ ...modelStatus(us), model_id: 'flight-delay-market-router',
-          version: `us:${us.version}; kr:${kr.version}`, metrics: null, international_ready: internationalReady });
+          version: `us:${us.version}; kr:${kr.version}`, metrics: null, international_ready: internationalReady,
+          international_extra_ready: internationalExtraReady });
       } catch { return fail(503, 'flight model unavailable'); }
     }
     if (request.method !== 'POST' || !['/api/v1/flight-delay/weather', '/api/v1/flight-delay/predict'].includes(url.pathname)) return fail(404, 'not found');
@@ -298,8 +301,8 @@ export default {
     if (url.pathname === '/api/v1/flight-delay/predict') {
       const airport = AIRPORTS.get(payload.origin);
       if (!airport) return fail(422, 'invalid flight selection');
-      const international = INTERNATIONAL_ROUTES.has(`${payload.origin}|${payload.destination}|${payload.airline}`);
-      try { return await predict(payload, modelFromEnvironment(env, international ? 'INTL' : airport.market)); }
+      const international = INTERNATIONAL_ROUTES.get(`${payload.origin}|${payload.destination}|${payload.airline}`);
+      try { return await predict(payload, modelFromEnvironment(env, international ?? airport.market)); }
       catch { return fail(503, 'flight model unavailable'); }
     }
     return fail(404, 'not found');

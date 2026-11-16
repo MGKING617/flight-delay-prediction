@@ -57,4 +57,15 @@ describe('browser weather forecast', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 503 })));
     await expect(airportForecast(airport, '2026-11-10', '09:00')).rejects.toThrow('provider request failed');
   });
+
+  it('uses the server forecast when the browser cannot reach the weather service', async () => {
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new TypeError('network error'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ source: 'open_meteo_forecast',
+        forecast_time: '2026-11-10T09:00:00+09:00', temperature_c: 14,
+        precipitation_mm: 0.2, snowfall_cm: 0, wind_speed_kmh: 11 }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await airportForecast(airport, '2026-11-10', '09:45')).toMatchObject({ airport: 'GMP', temperature_c: 14 });
+    expect(fetchMock.mock.calls[1]![0]).toBe('/api/v1/flight-delay/weather');
+  });
 });

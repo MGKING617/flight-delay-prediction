@@ -41,6 +41,7 @@
   let catalog = $state<FlightDelayCatalog | null>(null);
   let model = $state<FlightDelayModelInfo | null>(null);
   let internationalReady = $state(false);
+  let internationalExtraReady = $state(false);
   let loading = $state(true);
   let loadFailure = $state<UiFailure | null>(null);
   let weatherFailure = $state<UiFailure | null>(null);
@@ -83,9 +84,10 @@
   const market = $derived(selectedOrigin?.market);
   const domesticDestination = $derived(catalog?.airports.find((airport) => airport.code === destination));
   const internationalRoutes = $derived((catalog?.international_routes ?? []).filter(
-    (route) => route.origin === origin && route.destination === destination,
+    (route) => route.origin === origin && route.destination === destination
+      && (route.model === 'INTL2' ? internationalExtraReady : internationalReady),
   ));
-  const isInternational = $derived(internationalReady && internationalRoutes.length > 0);
+  const isInternational = $derived(internationalRoutes.length > 0);
   const domesticRoute = $derived(Boolean(selectedOrigin && domesticDestination
     && selectedOrigin.prediction_origin !== false && selectedOrigin.market === domesticDestination.market
     && origin !== destination));
@@ -162,6 +164,7 @@
         if (modelResult.status === 'fulfilled') {
           model = modelResult.value;
           internationalReady = modelResult.value.international_ready === true;
+          internationalExtraReady = modelResult.value.international_extra_ready === true;
         } else {
           loadFailure ??= { error: modelResult.reason, fallback: 'modelStatusFailed' };
         }
@@ -218,11 +221,12 @@
     const from = catalog.airports.find((airport) => airport.code === origin);
     const to = catalog.airports.find((airport) => airport.code === destination);
     const international = (catalog.international_routes ?? []).filter((route) =>
-      route.origin === origin && route.destination === destination);
+      route.origin === origin && route.destination === destination
+      && (route.model === 'INTL2' ? internationalExtraReady : internationalReady));
     const domestic = Boolean(from && to && from.prediction_origin !== false && from.market === to.market);
-    if (!domestic && (!international.length || !internationalReady)) { notice = 'route'; return; }
+    if (!domestic && !international.length) { notice = 'route'; return; }
     const carrier = catalog.carriers.find((item) => item.code === airline);
-    const allowed = international.length && internationalReady
+    const allowed = international.length
       ? international.some((route) => route.airline === airline)
       : Boolean(carrier && from && carrier.markets.includes(from.market));
     if (airline && !allowed) { airline = ''; notice = 'airline'; }

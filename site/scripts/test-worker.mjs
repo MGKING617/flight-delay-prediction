@@ -145,5 +145,21 @@ if (process.env.TEST_INTL_MODEL) {
   const domestic = await post('/api/v1/flight-delay/predict', body);
   assert.equal(domestic.status, 200);
 }
+if (process.env.TEST_INTL2_MODEL) {
+  const body2 = { ...body, origin: 'ICN', destination: 'TPE', airline: 'KE',
+    origin_forecast: forecast('ICN', '09'), arrival_date: '', scheduled_arrival: '', destination_forecast: null };
+  assert.equal((await post('/api/v1/flight-delay/predict', body2)).status, 503);
+  const raw = await readFile(process.env.TEST_INTL2_MODEL, 'utf8');
+  const parts = raw.match(/[\s\S]{1,3500}/g) ?? [];
+  env.MODEL_INTL2_COUNT = String(parts.length);
+  parts.forEach((part, index) => { env[`MODEL_INTL2_${String(index).padStart(2, '0')}`] = part; });
+  assert.equal((await (await worker.fetch(request('/api/v1/flight-delay/model'), env)).json()).international_extra_ready, true);
+  const response2 = await post('/api/v1/flight-delay/predict', body2);
+  assert.equal(response2.status, 200);
+  const data2 = await response2.json();
+  assert.equal(data2.model.version, 'outbound-expanded-through-2026-05-v1');
+  assert.equal(data2.delay_probability, 0.183666);
+  assert.equal((await post('/api/v1/flight-delay/predict', { ...body2, destination: 'LAX' })).status, 422);
+}
 globalThis.fetch = originalFetch;
 console.log('Anonymous read-only access, request validation and prediction checks passed.');

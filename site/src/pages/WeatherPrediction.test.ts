@@ -166,6 +166,35 @@ describe('two-airport forecast prediction', () => {
     expect(screen.getByRole('button', { name: '지연 가능성 확인' })).toBeEnabled();
   });
 
+  it('enables a route served by the second international model', async () => {
+    mocks.flightDelayCatalog.mockResolvedValue({ international_airports: [
+      { code: 'TPE', city: 'Taipei', name: 'Taoyuan', country: 'Taiwan', timezone: 'Asia/Taipei' },
+    ], airports: [{ code: 'GMP', city: 'Seoul', name: 'Gimpo', market: 'KR', timezone: 'Asia/Seoul' }],
+    carriers: [{ code: 'KE', name: 'Korean Air', markets: ['KR', 'INTL'] }],
+    international_routes: [{ origin: 'GMP', destination: 'TPE', airline: 'KE', model: 'INTL2' }] });
+    mocks.flightDelayModel.mockResolvedValue({ ...model, international_ready: true, international_extra_ready: true });
+    render(PredictionPage);
+    await select('출발지', 'GMP');
+    await select('도착지', 'TPE');
+    await select('항공사', 'KE');
+    expect(screen.getByRole('button', { name: '지연 가능성 확인' })).toBeEnabled();
+  });
+
+  it('keeps a new route unavailable if its model is missing', async () => {
+    mocks.flightDelayCatalog.mockResolvedValue({ international_airports: [
+      { code: 'TPE', city: 'Taipei', name: 'Taoyuan', country: 'Taiwan', timezone: 'Asia/Taipei' },
+    ], airports: [{ code: 'GMP', city: 'Seoul', name: 'Gimpo', market: 'KR', timezone: 'Asia/Seoul' }],
+    carriers: [{ code: 'KE', name: 'Korean Air', markets: ['KR', 'INTL'] }],
+    international_routes: [{ origin: 'GMP', destination: 'TPE', airline: 'KE', model: 'INTL2' }] });
+    mocks.flightDelayModel.mockResolvedValue({ ...model, international_ready: true, international_extra_ready: false });
+    render(PredictionPage);
+    await select('출발지', 'GMP');
+    await select('도착지', 'TPE');
+    expect(await screen.findByRole('dialog', { name: '지원하지 않는 노선' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '지연 가능성 확인' })).toBeDisabled();
+    expect(mocks.predictFlightDelay).not.toHaveBeenCalled();
+  });
+
   it('searches in English and recalculates local arrival when the departure date changes', async () => {
     mocks.flightDelayCatalog.mockResolvedValue({ international_airports: [], airports: [
       { code: 'JFK', city: 'New York', name: 'Kennedy', market: 'US', timezone: 'America/New_York' },

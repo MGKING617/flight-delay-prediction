@@ -23,6 +23,7 @@ export interface FlightCarrier {
 }
 
 export interface InternationalRoute {
+  model?: 'INTL2';
   origin: string;
   destination: string;
   airline: string;
@@ -50,6 +51,7 @@ export interface FlightDelayModelInfo {
   mode: string;
   production_ready: boolean;
   international_ready?: boolean;
+  international_extra_ready?: boolean;
   model_id: string;
   version: string | null;
   delay_threshold_minutes: number;

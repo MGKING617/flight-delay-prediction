@@ -1,5 +1,7 @@
 # 국제선 출발 지연 실험 (2026-11-16)
 
+이후 진행한 노선 확장 실험은 [국제선 추가 학습 기록](international_expansion_2026.md)에 있다.
+
 - [AirPortal 항공기 운항정보](https://www.airportal.go.kr/airport/aircraftInfo.do)의
   한국 공항 출발 여객편 원본을 새로 수집했다. 기존 원본은 수정하지 않았다.
   `출발시간`은 탑승구 출발 시각이며, 예정 시각보다 **15분 이상** 늦으면 지연이다.

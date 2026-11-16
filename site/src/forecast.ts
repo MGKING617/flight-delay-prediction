@@ -40,7 +40,7 @@ async function explainMissingForecast(url: URL, requestedHour: string, timezone:
 }
 
 /** Fetch from the visitor's browser: shared server IPs can be rate-limited. */
-export async function airportForecast(airport: { code: string; latitude?: number; longitude?: number; timezone?: string }, date: string, time: string): Promise<FlightWeather> {
+async function browserForecast(airport: { code: string; latitude?: number; longitude?: number; timezone?: string }, date: string, time: string): Promise<FlightWeather> {
   if (airport.latitude === undefined || airport.longitude === undefined || !airport.timezone) {
     throw new Error('weather provider missing airport coordinates');
   }
@@ -63,4 +63,30 @@ export async function airportForecast(airport: { code: string; latitude?: number
   return { source: 'open_meteo_forecast', airport: airport.code, forecast_time: hour,
     temperature_c: h.temperature_2m[index], precipitation_mm: h.precipitation[index],
     snowfall_cm: h.snowfall[index], wind_speed_kmh: h.wind_speed_10m[index], visibility_m: null };
+}
+
+export async function airportForecast(airport: { code: string; latitude?: number; longitude?: number; timezone?: string }, date: string, time: string): Promise<FlightWeather> {
+  try {
+    return await browserForecast(airport, date, time);
+  } catch (error) {
+    if (!(error instanceof Error) || !['weather connection failed', 'weather provider rate limited'].includes(error.message)) throw error;
+    try {
+      const response = await fetch('/api/v1/flight-delay/weather', {
+        method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ origin: airport.code, flight_date: date, scheduled_departure: time }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!response.ok) throw new Error('forecast fallback failed');
+      const forecast = await response.json();
+      if (forecast?.source !== 'open_meteo_forecast'
+          || typeof forecast.forecast_time !== 'string'
+          || forecast.forecast_time.slice(0, 13) !== `${date}T${time.slice(0, 2)}`
+          || !['temperature_c', 'precipitation_mm', 'snowfall_cm', 'wind_speed_kmh'].every((field) => Number.isFinite(forecast[field]))) {
+        throw new Error('invalid forecast fallback');
+      }
+      return { ...forecast, airport: airport.code } as FlightWeather;
+    } catch {
+      throw error;
+    }
+  }
 }

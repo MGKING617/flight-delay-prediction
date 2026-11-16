@@ -4,7 +4,7 @@
 
 [사이트 바로가기](https://changmunhae-flight-delay.programmingyu.chatgpt.site/)
 
-한국·미국 국내선과 한국에서 일본·중국·유럽으로 가는 일부 노선을 조회할 수 있습니다. 국제선은 현재 출발지 날씨만 예측에 반영합니다. 결항, 회항과 도착 지연은 예측하지 않습니다.
+한국·미국 국내선과 한국에서 일본·중국·대만·동남아·유럽 등으로 가는 일부 노선을 조회할 수 있습니다. 국제선은 현재 출발지 날씨만 예측에 반영합니다. 결항, 회항과 도착 지연은 예측하지 않습니다.
 
 모델은 아직 실험 단계입니다. 노선별 오차가 있어 실제 예약이나 탑승 판단에는 항공사의 운항 정보를 확인해야 합니다.
 
@@ -38,6 +38,7 @@ uv run --no-editable uvicorn --app-dir src --env-file .env lecture_helper.api:ap
 학습에는 미국 BTS 항공편 자료, 한국 공항정보포털 자료와 Open-Meteo 기상 자료를 사용했습니다. 데이터 기간, 모델 비교와 한계는 아래 기록에 정리했습니다.
 
 - [국제선 실험](docs/international_origin_weather_experiment.md)
+- [국제선 추가 학습](docs/international_expansion_2026.md)
 - [국내선 모델 비교](docs/probability_model_report.md)
 - [한국 항공편 자료](docs/korea_airportal_dataset.md)
 - [미국 항공편 자료](docs/us_bts_dataset.md)

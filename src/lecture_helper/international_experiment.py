@@ -111,6 +111,8 @@ DESTINATIONS: dict[str, tuple[str, str]] = {
 
 RAW = Path("data/raw/flights/korea_airportal_2024_2025_gate")
 OUTPUT = Path("var/flight_delay/international_origin_weather_2026_recent_15min_v1")
+MODEL_VERSION = "outbound-through-2026-05-v1"
+REGIONS: tuple[str, ...] = ("JP", "CN", "US", "EU")
 
 
 def observed_delay(scheduled: str, actual: str) -> int:
@@ -303,7 +305,7 @@ def run() -> None:
     )
     regional_models: dict[str, Any] = {}
     regional_export: dict[str, Any] = {}
-    for region in ("JP", "CN", "US", "EU"):
+    for region in REGIONS:
         fit_mask = cal_regions[:first] == region
         select_mask = cal_regions[first:second] == region
         threshold_mask = cal_regions[second:] == region
@@ -373,7 +375,7 @@ def run() -> None:
     final_metrics = evaluate(y_final, final_probabilities, threshold)
     baseline = evaluate(y_test, np.full(len(y_test), np.mean([row.label for row in fit_rows])))
     region_metrics: dict[str, dict[str, Any]] = {}
-    for region in ("JP", "CN", "US", "EU"):
+    for region in REGIONS:
         mask = np.asarray(
             [destination_region[row.record_id.split("|")[3]] == region for row in test]
         )
@@ -385,7 +387,7 @@ def run() -> None:
                 "metrics": evaluate(y_test[mask], probabilities[mask], threshold),
             }
     final_regions: dict[str, dict[str, Any]] = {}
-    for region in ("JP", "CN", "US", "EU"):
+    for region in REGIONS:
         mask = np.asarray(
             [destination_region[row.record_id.split("|")[3]] == region for row in final]
         )
@@ -416,7 +418,7 @@ def run() -> None:
         "schema_version": 2 if chosen == "xgboost" else 1,
         "market": "INTL",
         "model_id": f"international-{chosen}-origin-weather",
-        "version": "outbound-through-2026-05-v1",
+        "version": MODEL_VERSION,
         "trained_at": datetime.now(UTC).isoformat(),
         "training_period": {"start": "2024-01-01", "end": "2026-05-31"},
         "split_strategy": "chronological_holdout",
