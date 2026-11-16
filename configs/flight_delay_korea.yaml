@@ -1,0 +1,38 @@
+experiment_id: flight-delay-korea-schedule-only-v1
+
+data:
+  # 국토교통부 항공정보포털 출발 실적을 BTS 호환 스키마로 변환한 파일이다.
+  # 취소·회항·국제선·비여객편은 학습에서 제외된다.
+  # DEP_DELAY는 공식 상태값의 라벨 인코딩(지연=16, 출발=0)이다.
+  # SOURCE_DEPARTURE_OFFSET_MINUTES는 표시 시각 차이며 피처와 정답에서 제외한다.
+  flight_csvs:
+    - data/processed/flights/korea_airportal_2023_2025.csv
+  chunk_size: 50000
+  weather_mode: none
+  prediction_horizon_hours: 24
+  require_weather: false
+  label_definition: airportal_fois_status_gate_delay_more_than_15_minutes
+
+split:
+  # 2023~2024년을 학습하고 2025년 운항을 시간 순서로 평가한다.
+  mode: temporal
+  temporal_cutoff: 2024-12-31
+  # 셔플하지 않고 과거→미래 순서의 확장형 검증 폴드 3개를 사용한다.
+  validation_folds: 3
+  seed: 42
+
+models:
+  # 화면에 절대 확률을 표시하므로 class balance로 사전확률을 변경하지 않는다.
+  logistic_class_weight: null
+  candidates:
+    - logistic_regression
+    - random_forest
+    - xgboost
+  require_all: true
+
+artifact:
+  output_dir: var/flight_delay/korea_schedule_only_v1
+  filename: flight_delay_model.json
+  model_id: kr-airportal-logistic-regression
+  market: KR
+  version: korea-schedule-only-v1

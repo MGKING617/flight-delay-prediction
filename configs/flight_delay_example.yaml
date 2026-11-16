@@ -1,0 +1,47 @@
+experiment_id: flight-delay-schedule-only-v1
+
+data:
+  # 공식 BTS PREZIP 원본은 data/raw/flights/us_bts 아래에 변경 없이 보존한다.
+  # 이 설정은 연도별 분기 대표월 결정적 표본(1·4·7·10월, 월 25,000건)을 사용한다.
+  flight_csvs:
+    - data/processed/flights/us_bts_quarterly/us_bts_quarterly_2019.csv
+    - data/processed/flights/us_bts_quarterly/us_bts_quarterly_2020.csv
+    - data/processed/flights/us_bts_quarterly/us_bts_quarterly_2021.csv
+    - data/processed/flights/us_bts_quarterly/us_bts_quarterly_2022.csv
+    - data/processed/flights/us_bts_quarterly/us_bts_quarterly_2023.csv
+  chunk_size: 50000
+
+  # 1차 실험은 예정 정보만 쓴다.
+  weather_mode: none
+  prediction_horizon_hours: 24
+  require_weather: false
+  label_definition: departure_delay_minutes_greater_than_or_equal_to_15
+
+  # 예보 스냅샷 실험에서만 활성화한다.
+  # weather_mode: forecast
+  # weather_csv: data/processed/weather/open_meteo_historical_forecast.csv
+  # require_weather: true
+
+split:
+  # 최종 보고 성능은 2019~2022 학습, 2023 홀드아웃으로 측정한다.
+  mode: temporal
+  temporal_cutoff: 2022-12-31
+  # 최종 홀드아웃을 열기 전, 과거 학습 기간 안에서 확장형 시간순서 검증을 수행한다.
+  validation_folds: 3
+  seed: 42
+
+models:
+  # 화면에 절대 확률을 표시하므로 class balance로 사전확률을 변경하지 않는다.
+  logistic_class_weight: null
+  candidates:
+    - logistic_regression
+    - random_forest
+    - xgboost
+  require_all: true
+
+artifact:
+  output_dir: var/flight_delay/schedule_only_v1
+  filename: flight_delay_model.json
+  model_id: us-bts-logistic-regression
+  market: US
+  version: schedule-only-v1

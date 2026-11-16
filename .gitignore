@@ -1,0 +1,56 @@
+# Python and local environments
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+build/
+dist/
+*.egg-info/
+
+# Frontend dependencies and local Vite caches
+/frontend/node_modules/
+/frontend/.vite/
+/site/node_modules/
+/site/.vite/
+/site/client-dist/
+/site/worker/international.json
+/src/lecture_helper/static/
+/frontend-dashboard.png
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Editors and operating systems
+.DS_Store
+/AGENTS.md
+.idea/
+.vscode/
+*.swp
+
+# Runtime data, user uploads, generated manifests, and experiment outputs
+/data/raw/**
+/data/processed/**
+/data/manifests/**
+/var/**
+/artifacts/**
+/checkpoints/**
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+
+# Logs and temporary files
+/tmp/
+*.log
+*.tmp
+*.temp
