@@ -40,6 +40,11 @@ export interface InternationalAirport {
 }
 
 export interface FlightDelayCatalog {
+  domestic_categories?: Partial<Record<'KR' | 'US', {
+    origins: string[];
+    destinations: string[];
+    airlines: string[];
+  }>>;
   airports: FlightAirport[];
   international_airports?: InternationalAirport[];
   carriers: FlightCarrier[];
@@ -63,6 +68,9 @@ export interface FlightDelayModelInfo {
   positive_class: number;
   training_rows: number | null;
   test_rows: number | null;
+  evaluation_scope?: 'destination_region' | 'market';
+  evaluation_region?: string | null;
+  evaluation_market?: FlightMarket;
   error: string | null;
 }
 

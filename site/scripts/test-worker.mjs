@@ -7,6 +7,7 @@ const dummy = {
   version: 'fixture', weather_data_kind: 'forecast_fixed_lead_assumed_availability', positive_class: 1, intercept: -1, decision_threshold: 0.5, features: [
     { name: 'origin_ICN', coefficient: 0.2, mean: 0, scale: 1 },
     { name: 'destination_CJU', coefficient: 0.3, mean: 0, scale: 1 },
+    { name: 'airline_KE', coefficient: 0, mean: 0, scale: 1 },
     { name: 'origin_temperature_c', coefficient: 0.01, mean: 0, scale: 1 },
     { name: 'origin_precipitation_mm', coefficient: 0, mean: 0, scale: 1 },
     { name: 'origin_snowfall_cm', coefficient: 0, mean: 0, scale: 1 },
@@ -52,6 +53,14 @@ const body = { flight_date: '2026-11-05', scheduled_departure: '09:00', origin: 
 const response = await post('/api/v1/flight-delay/predict', body);
 assert.equal(response.status, 200);
 const prediction = await response.json();
+for (const airline of ['YP', '4H', '4V']) {
+  assert.equal((await post('/api/v1/flight-delay/predict', { ...body, airline })).status, 422);
+}
+assert.equal((await post('/api/v1/flight-delay/predict', { ...body, destination: 'YNY' })).status, 422);
+const catalog = await (await worker.fetch(request('/api/v1/flight-delay/catalog'), env)).json();
+assert.deepEqual(catalog.domestic_categories.KR, { origins: ['ICN'], destinations: ['CJU'], airlines: ['KE'] });
+const missingCatalog = await (await worker.fetch(request('/api/v1/flight-delay/catalog'), {})).json();
+assert.deepEqual(missingCatalog.domestic_categories, {});
 assert.equal(prediction.delay_probability, Number((1 / (1 + Math.exp(0.34))).toFixed(6)));
 assert.equal(prediction.weather.temperature_c, 15);
 assert.equal(prediction.destination_weather.precipitation_mm, 0.1);
@@ -142,6 +151,12 @@ if (process.env.TEST_INTL_MODEL) {
   assert.equal(data.destination_weather, null);
   assert.equal((await post('/api/v1/flight-delay/predict', { ...internationalBody, airline: 'DL' })).status, 422);
   assert.equal((await post('/api/v1/flight-delay/predict', { ...internationalBody, origin_forecast: null })).status, 422);
+  for (const [destination, airline] of [['PKX', 'CZ'], ['TFU', 'OZ'], ['FSZ', '7C']]) {
+    const result = await post('/api/v1/flight-delay/predict', { ...internationalBody,
+      origin: 'ICN', destination, airline, origin_forecast: forecast('ICN', '09') });
+    assert.equal(result.status, 200, `${destination} must use the existing international model`);
+    assert.equal((await result.json()).model.version, 'outbound-through-2026-05-v1');
+  }
   const domestic = await post('/api/v1/flight-delay/predict', body);
   assert.equal(domestic.status, 200);
 }
@@ -159,6 +174,9 @@ if (process.env.TEST_INTL2_MODEL) {
   const data2 = await response2.json();
   assert.equal(data2.model.version, 'outbound-expanded-through-2026-05-v1');
   assert.equal(data2.delay_probability, 0.183666);
+  const mongolia = await post('/api/v1/flight-delay/predict', { ...body2, destination: 'UBN' });
+  assert.equal(mongolia.status, 200);
+  assert.equal((await mongolia.json()).model.version, 'outbound-expanded-through-2026-05-v1');
   assert.equal((await post('/api/v1/flight-delay/predict', { ...body2, destination: 'LAX' })).status, 422);
 }
 globalThis.fetch = originalFetch;

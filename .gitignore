@@ -41,6 +41,7 @@ dist/
 /data/raw/**
 /data/processed/**
 /data/manifests/**
+/데이터목록.json
 /var/**
 /artifacts/**
 /checkpoints/**

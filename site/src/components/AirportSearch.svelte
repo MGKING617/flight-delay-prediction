@@ -9,11 +9,12 @@
     locale: Locale;
     value?: string;
     exclude?: string;
+    disabled?: boolean;
     onSelectionChange?: () => void;
   }
 
   let {
-    id, label, airports, locale, value = $bindable(''), exclude = '',
+    id, label, airports, locale, value = $bindable(''), exclude = '', disabled = false,
     onSelectionChange = () => {},
   }: Props = $props();
 
@@ -78,6 +79,7 @@
   <label for={id}>{label}</label>
   <input
     {id}
+    {disabled}
     type="search"
     role="combobox"
     autocomplete="off"

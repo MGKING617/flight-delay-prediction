@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../api', () => ({ api: mocks, ApiError: class ApiError extends Error {} }));
 vi.mock('../forecast', () => ({ airportForecast: mocks.airportForecast }));
 
+const domestic_categories = { KR: { origins: ['GMP', 'CJU'], destinations: ['GMP', 'CJU'], airlines: ['KE'] }, US: { origins: ['JFK', 'LAX'], destinations: ['JFK', 'LAX'], airlines: ['DL'] } };
+
 const weather = { source: 'open_meteo_forecast', forecast_time: null, temperature_c: 18,
   precipitation_mm: 1, snowfall_cm: 0, wind_speed_kmh: 12, visibility_m: null };
 const model = { mode: 'trained_logistic', production_ready: true, model_id: 'fixture', version: '1',
@@ -25,7 +27,7 @@ async function select(label: string, code: string) {
 describe('two-airport forecast prediction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.flightDelayCatalog.mockResolvedValue({ international_airports: [], airports: [
+    mocks.flightDelayCatalog.mockResolvedValue({ domestic_categories, international_airports: [], airports: [
       { code: 'GMP', city: 'Seoul', name: 'Gimpo', market: 'KR', timezone: 'Asia/Seoul' },
       { code: 'CJU', city: 'Jeju', name: 'Jeju', market: 'KR', timezone: 'Asia/Seoul' },
     ], carriers: [{ code: 'KE', name: 'Korean Air', markets: ['KR'] }] });
@@ -65,6 +67,58 @@ describe('two-airport forecast prediction', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Check delay probability' }));
     expect(await screen.findByText('No forecast data is available for the selected time.')).toBeInTheDocument();
     expect(screen.queryByText('20')).not.toBeInTheDocument();
+  });
+
+  it('locks inputs while waiting and discards a stale prediction after a forced input change', async () => {
+    let resolve!: (value: unknown) => void;
+    mocks.predictFlightDelay.mockReturnValue(new Promise((done) => { resolve = done; }));
+    render(PredictionPage);
+    await select('출발지', 'GMP');
+    await select('도착지', 'CJU');
+    await select('항공사', 'KE');
+    await fireEvent.input(screen.getByLabelText('도착 예정일 (현지)'), { target: { value: '2030-11-09' } });
+    await fireEvent.input(screen.getByLabelText('도착 예정 시각 (현지)'), { target: { value: '11:00' } });
+    await fireEvent.click(screen.getByRole('button', { name: '지연 가능성 확인' }));
+    await waitFor(() => expect(mocks.predictFlightDelay).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('combobox', { name: '출발지' })).toBeDisabled();
+    expect(screen.getByLabelText('예정 시각')).toBeDisabled();
+    // Programmatic event deliberately bypasses the fieldset's native input lock.
+    await fireEvent.input(screen.getByLabelText('예정 시각'), { target: { value: '10:00' } });
+    resolve({ prediction_id: 'old', delay_probability: 0.2, predicted_class: 0,
+      delay_threshold_minutes: 15, factors: [], model, weather, destination_weather: weather, warnings: [] });
+    await waitFor(() => expect(screen.getByRole('button', { name: '지연 가능성 확인' })).toBeEnabled());
+    expect(screen.queryByText('20')).not.toBeInTheDocument();
+  });
+
+  it('does not submit mixed conditions when selection changes while forecasts are pending', async () => {
+    let resolve!: (value: unknown) => void;
+    const pending = new Promise((done) => { resolve = done; });
+    mocks.airportForecast.mockReturnValue(pending);
+    render(PredictionPage);
+    await select('출발지', 'GMP');
+    await select('도착지', 'CJU');
+    await select('항공사', 'KE');
+    await fireEvent.input(screen.getByLabelText('도착 예정일 (현지)'), { target: { value: '2030-11-09' } });
+    await fireEvent.input(screen.getByLabelText('도착 예정 시각 (현지)'), { target: { value: '11:00' } });
+    await fireEvent.click(screen.getByRole('button', { name: '지연 가능성 확인' }));
+    await waitFor(() => expect(mocks.airportForecast).toHaveBeenCalledTimes(2));
+    await fireEvent.input(screen.getByLabelText('예정 시각'), { target: { value: '10:00' } });
+    resolve(weather);
+    await waitFor(() => expect(screen.getByRole('button', { name: '지연 가능성 확인' })).toBeEnabled());
+    expect(mocks.predictFlightDelay).not.toHaveBeenCalled();
+  });
+
+  it('hides domestic categories absent from the loaded model', async () => {
+    mocks.flightDelayCatalog.mockResolvedValue({ domestic_categories,
+      airports: ['GMP', 'CJU', 'YNY'].map((code) => ({ code, name: code, city: code, market: 'KR' })),
+      carriers: ['KE', 'YP', '4H', '4V'].map((code) => ({ code, name: code, markets: ['KR'] })) });
+    render(PredictionPage);
+    await select('출발지', 'GMP');
+    await fireEvent.focus(screen.getByRole('combobox', { name: '도착지' }));
+    expect(screen.queryByRole('option', { name: /^YNY/ })).not.toBeInTheDocument();
+    await select('도착지', 'CJU');
+    await fireEvent.focus(screen.getByRole('combobox', { name: '항공사' }));
+    for (const code of ['YP', '4H', '4V']) expect(screen.queryByRole('option', { name: new RegExp(`^${code}`) })).not.toBeInTheDocument();
   });
 
   it('identifies the airport and actual forecast range when prediction weather is unavailable', async () => {
@@ -107,41 +161,48 @@ describe('two-airport forecast prediction', () => {
     expect(screen.queryByText('20')).not.toBeInTheDocument();
   });
 
-  it('shows a notice for an unsupported typed airline and allows a supported choice afterward', async () => {
+  it('only offers airlines that can be used on the selected route', async () => {
     render(PredictionPage);
     await select('출발지', 'GMP');
+    expect(screen.getByRole('combobox', { name: '항공사' })).toBeDisabled();
+    await select('도착지', 'CJU');
     const input = screen.getByRole('combobox', { name: '항공사' });
     await fireEvent.focus(input);
     await fireEvent.input(input, { target: { value: '에미레이트' } });
-    expect(screen.getByRole('option', { name: '에미레이트 선택' })).toBeInTheDocument();
-    await fireEvent.keyDown(input, { key: 'Enter' });
-    expect(await screen.findByRole('dialog', { name: '지원하지 않는 항공사' })).toBeInTheDocument();
-    expect(screen.getByText('선택한 항공사로는 현재 지연 예측을 할 수 없습니다.')).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole('button', { name: '확인' }));
+    expect(screen.queryByRole('option', { name: /에미레이트/ })).not.toBeInTheDocument();
     await select('항공사', 'KE');
     expect(input).toHaveValue('KE · Korean Air / 대한항공');
   });
 
-  it('explains an unsupported international route and keeps prediction disabled', async () => {
-    mocks.flightDelayCatalog.mockResolvedValue({ international_airports: [
+  it('hides unsupported destinations from the selection', async () => {
+    mocks.flightDelayCatalog.mockResolvedValue({ domestic_categories, international_airports: [
       { code: 'NRT', city: 'Tokyo', name: 'Narita', country: 'Japan', timezone: 'Asia/Tokyo' },
-    ], airports: [{ code: 'GMP', city: 'Seoul', name: 'Gimpo', market: 'KR', timezone: 'Asia/Seoul' }],
+    ], airports: [{ code: 'GMP', city: 'Seoul', name: 'Gimpo', market: 'KR', timezone: 'Asia/Seoul' },
+      { code: 'CJU', city: 'Jeju', name: 'Jeju', market: 'KR', timezone: 'Asia/Seoul' }],
     carriers: [{ code: 'KE', name: 'Korean Air', markets: ['KR'] }] });
     render(PredictionPage, { locale: 'en' });
     await select('Origin', 'GMP');
-    await select('Destination', 'NRT');
-    expect(await screen.findByRole('dialog', { name: 'Route not supported' })).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole('button', { name: 'OK' }));
     const destination = screen.getByRole('combobox', { name: 'Destination' });
     await fireEvent.focus(destination);
-    expect(destination).toHaveValue('NRT · Tokyo');
-    await fireEvent.blur(destination);
+    await fireEvent.input(destination, { target: { value: 'NRT' } });
+    expect(screen.queryByRole('option', { name: /^NRT/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check delay probability' })).toBeDisabled();
     expect(mocks.predictFlightDelay).not.toHaveBeenCalled();
   });
 
+  it('clears dependent choices when changing the origin', async () => {
+    render(PredictionPage);
+    await select('출발지', 'GMP');
+    await select('도착지', 'CJU');
+    await select('항공사', 'KE');
+    await fireEvent.input(screen.getByRole('combobox', { name: '출발지' }), { target: { value: 'CJU' } });
+    expect(screen.getByRole('combobox', { name: '도착지' })).toHaveValue('');
+    expect(screen.getByRole('combobox', { name: '항공사' })).toHaveValue('');
+    expect(screen.getByRole('combobox', { name: '항공사' })).toBeDisabled();
+  });
+
   it('predicts a supported international flight with origin weather only', async () => {
-    mocks.flightDelayCatalog.mockResolvedValue({ international_airports: [
+    mocks.flightDelayCatalog.mockResolvedValue({ domestic_categories, international_airports: [
       { code: 'NRT', city: 'Tokyo', name: 'Narita', country: 'Japan', timezone: 'Asia/Tokyo' },
     ], airports: [{ code: 'GMP', city: 'Seoul', name: 'Gimpo', market: 'KR', timezone: 'Asia/Seoul' }],
     carriers: [{ code: 'KE', name: 'Korean Air', markets: ['KR', 'INTL'] }],
@@ -167,7 +228,7 @@ describe('two-airport forecast prediction', () => {
   });
 
   it('enables a route served by the second international model', async () => {
-    mocks.flightDelayCatalog.mockResolvedValue({ international_airports: [
+    mocks.flightDelayCatalog.mockResolvedValue({ domestic_categories, international_airports: [
       { code: 'TPE', city: 'Taipei', name: 'Taoyuan', country: 'Taiwan', timezone: 'Asia/Taipei' },
     ], airports: [{ code: 'GMP', city: 'Seoul', name: 'Gimpo', market: 'KR', timezone: 'Asia/Seoul' }],
     carriers: [{ code: 'KE', name: 'Korean Air', markets: ['KR', 'INTL'] }],
@@ -181,22 +242,26 @@ describe('two-airport forecast prediction', () => {
   });
 
   it('keeps a new route unavailable if its model is missing', async () => {
-    mocks.flightDelayCatalog.mockResolvedValue({ international_airports: [
+    mocks.flightDelayCatalog.mockResolvedValue({ domestic_categories, international_airports: [
       { code: 'TPE', city: 'Taipei', name: 'Taoyuan', country: 'Taiwan', timezone: 'Asia/Taipei' },
+      { code: 'NRT', city: 'Tokyo', name: 'Narita', country: 'Japan', timezone: 'Asia/Tokyo' },
     ], airports: [{ code: 'GMP', city: 'Seoul', name: 'Gimpo', market: 'KR', timezone: 'Asia/Seoul' }],
     carriers: [{ code: 'KE', name: 'Korean Air', markets: ['KR', 'INTL'] }],
-    international_routes: [{ origin: 'GMP', destination: 'TPE', airline: 'KE', model: 'INTL2' }] });
+    international_routes: [{ origin: 'GMP', destination: 'TPE', airline: 'KE', model: 'INTL2' },
+      { origin: 'GMP', destination: 'NRT', airline: 'KE' }] });
     mocks.flightDelayModel.mockResolvedValue({ ...model, international_ready: true, international_extra_ready: false });
     render(PredictionPage);
     await select('출발지', 'GMP');
-    await select('도착지', 'TPE');
-    expect(await screen.findByRole('dialog', { name: '지원하지 않는 노선' })).toBeInTheDocument();
+    const destination = screen.getByRole('combobox', { name: '도착지' });
+    await fireEvent.focus(destination);
+    await fireEvent.input(destination, { target: { value: 'TPE' } });
+    expect(screen.queryByRole('option', { name: /^TPE/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '지연 가능성 확인' })).toBeDisabled();
     expect(mocks.predictFlightDelay).not.toHaveBeenCalled();
   });
 
   it('searches in English and recalculates local arrival when the departure date changes', async () => {
-    mocks.flightDelayCatalog.mockResolvedValue({ international_airports: [], airports: [
+    mocks.flightDelayCatalog.mockResolvedValue({ domestic_categories, international_airports: [], airports: [
       { code: 'JFK', city: 'New York', name: 'Kennedy', market: 'US', timezone: 'America/New_York' },
       { code: 'LAX', city: 'Los Angeles', name: 'Los Angeles', market: 'US', timezone: 'America/Los_Angeles' },
     ], carriers: [{ code: 'DL', name: 'Delta Air Lines', markets: ['US'] }] });

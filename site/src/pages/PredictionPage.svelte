@@ -7,6 +7,7 @@
   import AirportSearch from '../components/AirportSearch.svelte';
   import AirlineSearch from '../components/AirlineSearch.svelte';
   import { localizedCity } from '../components/airportSearch';
+  import { availableRoutes, carrierOptions, destinationOptions, originOptions } from '../routeOptions';
   import {
     localizedError,
     t,
@@ -17,6 +18,7 @@
     FlightDelayCatalog,
     FlightDelayModelInfo,
     FlightDelayPrediction,
+    FlightDelayRequest,
     FlightWeather,
   } from '../types';
 
@@ -53,6 +55,8 @@
   let fetchedWeather = $state<FlightWeather | null>(null);
   let arrivalWeather = $state<FlightWeather | null>(null);
   let prediction = $state<FlightDelayPrediction | null>(null);
+  let submittedFlight = $state<FlightDelayRequest | null>(null);
+  let predictionRevision = 0;
 
   let flightDate = $state(defaultFlightDate());
   let scheduledDeparture = $state('09:00');
@@ -61,13 +65,22 @@
   let origin = $state('');
   let destination = $state('');
   let airline = $state('');
-  let notice = $state<'airline' | 'route' | null>(null);
-  let noticeDialog = $state<HTMLDialogElement>();
   let arrivalMode = $state<'direct' | 'duration'>('direct');
   let durationHours = $state<number | undefined>(undefined);
   let durationMinutes = $state<number | undefined>(undefined);
   let weatherRevision = 0;
   let arrivalWeatherRevision = 0;
+
+  const selectionKey = $derived(JSON.stringify([flightDate, scheduledDeparture, origin,
+    destination, airline, arrivalDate, scheduledArrival, arrivalMode, durationHours, durationMinutes]));
+  $effect(() => {
+    selectionKey;
+    predictionRevision += 1;
+    prediction = null;
+    submittedFlight = null;
+    predictionFailure = null;
+    predictionBusy = false;
+  });
 
   const today = localDate(new Date());
   const allAirports = $derived.by(() => {
@@ -83,24 +96,19 @@
   const selectedDestination = $derived(allAirports.find((airport) => airport.code === destination));
   const market = $derived(selectedOrigin?.market);
   const domesticDestination = $derived(catalog?.airports.find((airport) => airport.code === destination));
-  const internationalRoutes = $derived((catalog?.international_routes ?? []).filter(
-    (route) => route.origin === origin && route.destination === destination
-      && (route.model === 'INTL2' ? internationalExtraReady : internationalReady),
+  const usableRoutes = $derived(catalog ? availableRoutes(catalog, internationalReady, internationalExtraReady) : []);
+  const availableOrigins = $derived(catalog ? originOptions(catalog, usableRoutes) : []);
+  const availableDestinations = $derived(catalog ? destinationOptions(catalog, allAirports, origin, usableRoutes) : []);
+  const availableCarriers = $derived(catalog ? carrierOptions(catalog, origin, destination, usableRoutes) : []);
+  const internationalRoutes = $derived(usableRoutes.filter(
+    (route) => route.origin === origin && route.destination === destination,
   ));
   const isInternational = $derived(internationalRoutes.length > 0);
   const domesticRoute = $derived(Boolean(selectedOrigin && domesticDestination
     && selectedOrigin.prediction_origin !== false && selectedOrigin.market === domesticDestination.market
     && origin !== destination));
   const supportedRoute = $derived(domesticRoute || isInternational);
-  const routeAirlines = $derived(isInternational ? internationalRoutes.map((route) => route.airline) : undefined);
-  const airlineMarket = $derived(isInternational ? 'INTL' : domesticRoute ? market : undefined);
-  const airlineAllowed = $derived(Boolean(airline && (isInternational
-    ? internationalRoutes.some((route) => route.airline === airline)
-    : catalog?.carriers.some((carrier) => carrier.code === airline && market && carrier.markets.includes(market)))));
-  const allCarriers = $derived(catalog?.carriers ?? []);
-  $effect(() => {
-    if (notice && noticeDialog && !noticeDialog.open) noticeDialog.showModal();
-  });
+  const airlineAllowed = $derived(Boolean(airline && availableCarriers.some((carrier) => carrier.code === airline)));
   const durationResult = $derived.by(() => {
     if (arrivalMode !== 'duration' || !origin || !destination || !flightDate || !scheduledDeparture
       || (durationHours === undefined && durationMinutes === undefined)) return null;
@@ -174,6 +182,7 @@
       });
     return () => {
       current = false;
+      predictionRevision += 1;
     };
   });
 
@@ -211,33 +220,15 @@
   }
 
   function changeDestination() {
+    airline = '';
     prediction = null;
     clearArrivalWeather();
-    checkRoute();
-  }
-
-  function checkRoute() {
-    if (!origin || !destination || !catalog || origin === destination) return;
-    const from = catalog.airports.find((airport) => airport.code === origin);
-    const to = catalog.airports.find((airport) => airport.code === destination);
-    const international = (catalog.international_routes ?? []).filter((route) =>
-      route.origin === origin && route.destination === destination
-      && (route.model === 'INTL2' ? internationalExtraReady : internationalReady));
-    const domestic = Boolean(from && to && from.prediction_origin !== false && from.market === to.market);
-    if (!domestic && !international.length) { notice = 'route'; return; }
-    const carrier = catalog.carriers.find((item) => item.code === airline);
-    const allowed = international.length
-      ? international.some((route) => route.airline === airline)
-      : Boolean(carrier && from && carrier.markets.includes(from.market));
-    if (airline && !allowed) { airline = ''; notice = 'airline'; }
   }
 
   function selectOrigin() {
-    if (origin && origin === destination) {
-      destination = '';
-      clearArrivalWeather();
-    }
-    checkRoute();
+    destination = '';
+    airline = '';
+    clearArrivalWeather();
     clearFetchedWeather();
   }
 
@@ -298,35 +289,40 @@
     weatherFailure = null;
 
     predictionBusy = true;
+    prediction = null;
+    const revision = ++predictionRevision;
+    const key = selectionKey;
+    const current = () => revision === predictionRevision && key === selectionKey;
+    const flight: FlightDelayRequest = { flight_date: flightDate, scheduled_departure: scheduledDeparture,
+      origin, destination, airline, arrival_date: arrivalDate, scheduled_arrival: scheduledArrival };
+    const international = isInternational;
     try {
       if (!selectedOrigin || !selectedDestination) throw new Error('invalid flight selection');
-      const originRequest = airportForecast(selectedOrigin, flightDate, scheduledDeparture).catch((error: unknown) => { throw new ForecastFailure(origin, error); });
-      const destinationRequest = isInternational ? Promise.resolve(undefined)
-        : airportForecast(selectedDestination, arrivalDate, scheduledArrival).catch((error: unknown) => { throw new ForecastFailure(destination, error); });
+      const originRequest = airportForecast(selectedOrigin, flight.flight_date, flight.scheduled_departure).catch((error: unknown) => { throw new ForecastFailure(flight.origin, error); });
+      const destinationRequest = international ? Promise.resolve(undefined)
+        : airportForecast(selectedDestination, flight.arrival_date!, flight.scheduled_arrival!).catch((error: unknown) => { throw new ForecastFailure(flight.destination, error); });
       const [originForecast, destinationForecast] = await Promise.all([originRequest, destinationRequest]);
+      if (!current()) return;
       const nextPrediction = await api.predictFlightDelay(
         {
-          flight_date: flightDate,
-          scheduled_departure: scheduledDeparture,
-          origin,
-          destination,
-          airline,
-          arrival_date: arrivalDate,
-          scheduled_arrival: scheduledArrival,
+          ...flight,
           origin_forecast: originForecast,
           destination_forecast: destinationForecast,
         },
       );
+      if (!current()) return;
+      submittedFlight = flight;
       prediction = nextPrediction;
       fetchedWeather = nextPrediction.weather;
-      if (!isInternational) arrivalWeather = nextPrediction.destination_weather ?? null;
+      if (!international) arrivalWeather = nextPrediction.destination_weather ?? null;
     } catch (error) {
+      if (!current()) return;
       prediction = null;
       predictionFailure = error instanceof ForecastFailure
         ? { error: error.error, airport: error.airport, fallback: 'weatherLoadFailed' }
         : { error, fallback: 'predictionFailed' };
     } finally {
-      predictionBusy = false;
+      if (current()) predictionBusy = false;
     }
   }
 
@@ -370,9 +366,9 @@
         <legend>{t(locale, 'flight')}</legend>
 
         <div class="route-grid">
-          <AirportSearch id="origin-airport" label={t(locale, 'origin')} airports={allAirports} {locale} bind:value={origin} exclude={destination} onSelectionChange={selectOrigin} />
+          <AirportSearch id="origin-airport" label={t(locale, 'origin')} airports={availableOrigins} {locale} bind:value={origin} exclude={destination} onSelectionChange={selectOrigin} />
           <span class="route-arrow" aria-hidden="true">→</span>
-          <AirportSearch id="destination-airport" label={t(locale, 'destination')} airports={allAirports} {locale} bind:value={destination} exclude={origin} onSelectionChange={changeDestination} />
+          <AirportSearch id="destination-airport" label={t(locale, 'destination')} airports={availableDestinations} disabled={!origin} {locale} bind:value={destination} exclude={origin} onSelectionChange={changeDestination} />
         </div>
 
         <div class="form-grid form-grid--time">
@@ -386,9 +382,11 @@
           </label>
         </div>
 
-        <AirlineSearch carriers={allCarriers} {locale} market={airlineMarket} allowedCodes={routeAirlines} bind:value={airline} onSelectionChange={() => { prediction = null; }} onUnsupported={() => { notice = 'airline'; }} />
+        <AirlineSearch carriers={availableCarriers} disabled={!origin || !destination} {locale} bind:value={airline} onSelectionChange={() => { prediction = null; }} />
+        <p class="weather-window">{t(locale, 'conditionsOnly')}</p>
 
         <p class="weather-window">{t(locale, 'weatherWindow')}</p>
+        <p class="weather-window">{t(locale, 'forecastEvaluation')}</p>
         {#if isInternational}<p class="international-weather-note">{t(locale, 'internationalOriginWeather')}</p>{/if}
         <div class="weather-tools weather-tools--origin">
           <div>
@@ -420,6 +418,7 @@
         {/if}
 
         <div class="arrival-section">
+          {#if isInternational}<p class="international-weather-note">{t(locale, 'arrivalReferenceOnly')}</p>{/if}
           <div class="arrival-mode" role="group" aria-label={t(locale, 'arrivalInputMode')}>
             <label><input type="radio" name="arrival-mode" value="direct" bind:group={arrivalMode} /> {t(locale, 'directArrival')}</label>
             <label><input type="radio" name="arrival-mode" value="duration" bind:group={arrivalMode} /> {t(locale, 'durationArrival')}</label>
@@ -500,19 +499,27 @@
               })}</p>
           </div>
           <div class="result-verdict">
-            <h3>{origin} → {destination}</h3>
-            <small>{displayDate(flightDate)} · {scheduledDeparture} · {airline}</small>
+            <h3>{submittedFlight?.origin} → {submittedFlight?.destination}</h3>
+            <small>{submittedFlight ? displayDate(submittedFlight.flight_date) : ''} · {submittedFlight?.scheduled_departure} · {submittedFlight?.airline}</small>
           </div>
         </div>
 
         <div class="probability-track" aria-hidden="true">
           <i class:prediction-positive={isDelayDecision} style={`width:${prediction.delay_probability * 100}%`}></i>
         </div>
+        <p class="weather-window">{t(locale, 'excludesDisruptions')}</p>
 
         {#if evaluationMetrics}
           <details class="model-evaluation">
             <summary>{t(locale, 'modelPerformance')}</summary>
             <div class="evaluation-body">
+              <p>{t(locale, 'evaluationScope', { scope: t(locale, ({
+                    KR: 'evaluationKR', US: 'evaluationUS', INTL: 'evaluationINTL',
+                    JP: 'evaluationJP', CN: 'evaluationCN', EU: 'evaluationEU', AS: 'evaluationAS',
+                  } as const)[(prediction.model.evaluation_scope === 'destination_region'
+                    ? prediction.model.evaluation_region
+                    : prediction.model.evaluation_market) as 'KR' | 'US' | 'INTL' | 'JP' | 'CN' | 'EU' | 'AS']
+                    ?? (isInternational ? 'evaluationINTL' : market === 'KR' ? 'evaluationKR' : 'evaluationUS')) })}</p>
               <p>{prediction.model.test_rows
                   ? t(locale, 'testSamples', { count: prediction.model.test_rows })
                   : ''} · {t(locale, 'modelDecisionRule', {
@@ -560,12 +567,3 @@
     </section>
   </div>
 </main>
-
-<dialog class="support-dialog" bind:this={noticeDialog} aria-labelledby="support-notice-title"
-  onclose={() => { notice = null; }} oncancel={() => { notice = null; }}>
-  {#if notice}
-    <h2 id="support-notice-title">{t(locale, notice === 'airline' ? 'unsupportedAirlineTitle' : 'unsupportedRouteTitle')}</h2>
-    <p>{t(locale, notice === 'airline' ? 'unsupportedAirlineMessage' : 'unsupportedRouteMessage')}</p>
-    <button type="button" class="button button--outline" onclick={() => { notice = null; noticeDialog?.close(); }}>{t(locale, 'closeNotice')}</button>
-  {/if}
-</dialog>

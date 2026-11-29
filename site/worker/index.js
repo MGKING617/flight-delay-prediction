@@ -96,8 +96,28 @@ function modelStatus(model, destination = null) {
     training_period: model.training_period ?? null, split_strategy: model.split_strategy ?? null,
     metrics: regional?.metrics ?? model.metrics ?? null, decision_threshold: model.decision_threshold ?? 0.5,
     positive_class: 1, training_rows: comparison.final_train_rows ?? comparison.train_rows ?? null,
-    test_rows: regional?.rows ?? comparison.final_test_rows ?? comparison.test_rows ?? null, error: null,
+    test_rows: regional?.rows ?? comparison.final_test_rows ?? comparison.test_rows ?? null,
+    evaluation_scope: regional ? 'destination_region' : 'market',
+    evaluation_region: regional ? model.destination_region[destination] : null,
+    evaluation_market: model.market, error: null,
   };
+}
+
+function domesticCategories(model) {
+  const names = model.schema_version === 1
+    ? model.features.map((feature) => feature.name) : model.predictor.feature_names;
+  const categories = (prefix) => names.filter((name) =>
+    new RegExp(`^${prefix}_[A-Z0-9]+$`).test(name)).map((name) => name.slice(prefix.length + 1));
+  return { origins: categories('origin'), destinations: categories('destination'), airlines: categories('airline') };
+}
+
+function publicCatalog(env) {
+  const domestic_categories = {};
+  for (const market of ['KR', 'US']) {
+    try { domestic_categories[market] = domesticCategories(modelFromEnvironment(env, market)); }
+    catch { /* A missing model exposes no domestic choices for that market. */ }
+  }
+  return { ...PUBLIC_CATALOG, domestic_categories };
 }
 
 function dateParts(date, time) {
@@ -178,6 +198,11 @@ async function predict(payload, model) {
   if (!validCode(origin, 3) || !validCode(destination, 3) || !validCode(airline, 2)
       || !airport || !dest || !carrier || airport.prediction_origin === false
       || origin === destination || !supported) return fail(422, 'invalid flight selection');
+  if (model.market !== 'INTL') {
+    const categories = domesticCategories(model);
+    if (!categories.origins.includes(origin) || !categories.destinations.includes(destination)
+        || !categories.airlines.includes(airline)) return fail(422, 'invalid flight selection');
+  }
   let parts, departureUtc, arrivalUtc;
   try {
     parts = dateParts(payload.flight_date, payload.scheduled_departure);
@@ -273,7 +298,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return staticResponse(url.pathname);
-    if (url.pathname === '/api/v1/flight-delay/catalog' && request.method === 'GET') return Response.json(PUBLIC_CATALOG);
+    if (url.pathname === '/api/v1/flight-delay/catalog' && request.method === 'GET') return Response.json(publicCatalog(env));
     if (url.pathname === '/api/v1/flight-delay/model' && request.method === 'GET') {
       try {
         const kr = modelFromEnvironment(env, 'KR'), us = modelFromEnvironment(env, 'US');

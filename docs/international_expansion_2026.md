@@ -44,3 +44,17 @@ PYTHONPATH=src uv run --no-editable python -m lecture_helper.international_learn
 
 원본 자료와 ML 의존성이 필요하다. 학습 결과, 노선 목록과 모델 파일은
 무시된 `data/raw/`, `var/`, `site/worker/international.json`에 보관한다.
+
+## 2026년 11월 공항 정보 보완
+
+기존 학습 결과에서 출발 공항·도착 공항·항공사 조합이 40건 이상인 기록 중
+공항 정보 누락으로 공개 목록에서 빠졌던 다싱(PKX), 청두 톈푸(TFU),
+시즈오카(FSZ), 울란바토르(UBN)를 추가했다. 공항 좌표는 OurAirports의
+[PKX](https://ourairports.com/airports/ZBAD/), [TFU](https://ourairports.com/airports/ZUTF/),
+[FSZ](https://ourairports.com/airports/RJNS/), [UBN](https://ourairports.com/airports/ZMCK/)를
+참고했다. 시간대는 각각 Asia/Shanghai, Asia/Shanghai, Asia/Tokyo,
+Asia/Ulaanbaatar를 사용한다.
+
+재학습 없이 기존 모델과 노선 공개 조건을 사용해 국제선 조합을 580개에서
+603개로 늘렸다. 기존 모델의 미국행 제외와 유럽 추가 노선 제외는 유지했다.
+과거 학습 기록이 현재 운항 여부나 개별 노선의 예측 성능을 보장하지 않는다.
